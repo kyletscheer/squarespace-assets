@@ -3,16 +3,17 @@
 A secure and efficient web-based tool for batch-downloading all images from your Squarespace media library. Extract all images from your Squarespace site's asset library with advanced filtering and performance controls.
 
 ![Squarespace Asset Utility](https://img.shields.io/badge/Optimized%20for-Chrome-blue?style=flat&logo=google-chrome)
-![Version](https://img.shields.io/badge/Version-1.0.0-green?style=flat)
+![Version](https://img.shields.io/badge/Version-1.1.0-green?style=flat)
 ![License](https://img.shields.io/badge/License-MIT-yellow?style=flat)
 
 ## ✨ Features
 
 ### 🔄 Batch Download
 - **Bulk extraction** of all image assets from Squarespace libraries
+- **Full-resolution downloads** — CDN resolution variants (`?format=300w`, etc.) are collapsed and the full-size image is fetched
+- **Live preview** — see how many assets were detected, broken down by file type, as soon as you paste
 - **Concurrent downloads** with configurable speed control (1-5 workers)
 - **Progress tracking** with real-time statistics and ETA
-- **Automatic deduplication** of CDN resolution variants
 
 ### 🎯 Advanced Filtering
 - **File type filtering**: JPG, JPEG, PNG, WebP
@@ -26,7 +27,7 @@ A secure and efficient web-based tool for batch-downloading all images from your
 - **Dark/Light theme** toggle
 - **Responsive design** with mobile warnings
 - **Interactive step-by-step guide** with zoomable screenshots
-- **Real-time console logging** with copy functionality
+- **Real-time console logging** with copy functionality, including the reason for any failed download
 - **Progress visualization** and cancellation support
 
 ## 🚀 Quick Start
@@ -51,6 +52,7 @@ A secure and efficient web-based tool for batch-downloading all images from your
 
 3. **Configure & Download**
    - Paste the copied HTML into the input field
+   - Check the asset count shown under the input — if it doesn't match your library, let the Asset Library finish loading, scroll to the bottom, and copy again
    - Choose your download folder
    - Configure filters and speed settings
    - Click "Extract & Download Assets"
@@ -68,7 +70,7 @@ A secure and efficient web-based tool for batch-downloading all images from your
 
 ### Duplicate Handling
 - **Download All**: Rename duplicates (photo.jpg → photo_2.jpg)
-- **Skip Duplicates**: Ignore files with identical names
+- **Skip Duplicates**: Skip files whose name was already saved during this run
 
 ## 🔧 Technical Requirements
 

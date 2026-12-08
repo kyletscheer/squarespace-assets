@@ -786,6 +786,22 @@
         cursor: not-allowed;
       }
 
+      /* Asset preview (live count under the input) */
+      .asset-preview {
+        margin-top: 10px;
+        font-size: 0.85rem;
+        color: var(--muted);
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .asset-preview strong {
+        color: var(--text);
+      }
+      .asset-preview .preview-hint {
+        font-size: 0.78rem;
+      }
+
       /* Console */
       .console-header {
         display: flex;
@@ -1284,13 +1300,14 @@
       </div>
 
       <div class="extractor-container">
-        <div style="color: black; font-size: 0.875rem" class="panel-label">
+        <div style="color: var(--text); font-size: 0.875rem" class="panel-label">
           <i class="fas fa-terminal"></i> <strong>Input Source</strong>
         </div>
         <textarea
           id="htmlInput"
           placeholder="Paste your <body...> element code here…"
         ></textarea>
+        <div id="assetPreview" class="asset-preview" aria-live="polite"></div>
 
         <div class="config-grid">
           <!-- Filter -->
@@ -1710,6 +1727,7 @@
             "Toggle individual extensions to include or exclude them.";
         }
         if (persist) savePrefs();
+        updatePreview();
       }
 
       function syncChipsByType(type, enabled) {
@@ -1740,6 +1758,7 @@
           filterNote.textContent = any
             ? "Downloading only selected extensions."
             : "⚠ No extensions selected — nothing will download.";
+          updatePreview();
         });
       });
 
@@ -1759,20 +1778,12 @@
       }
 
       /* ── Deduplication ─────────────────────────────────────────────────────────
-   Squarespace CDN serves the same image at many resolutions via ?format=750w,
-   ?format=1500w etc. We group by base URL and keep the highest-res variant.
+   Squarespace CDN serves the same image at many resolutions via ?format=300w,
+   ?format=1500w etc. The URL with no query string returns the full-size stored
+   image, so we strip the query and keep one URL per base.
 ────────────────────────────────────────────────────────────────────────────── */
       function deduplicateUrls(urls) {
-        const groups = new Map();
-        for (const url of urls) {
-          const [base, qs = ""] = url.split("?");
-          const fmt = new URLSearchParams(qs).get("format") || "";
-          const fmtNum = parseInt(fmt, 10) || 0;
-          if (!groups.has(base) || fmtNum > groups.get(base).fmtNum) {
-            groups.set(base, { url, fmtNum });
-          }
-        }
-        return [...groups.values()].map((v) => v.url);
+        return [...new Set(urls.map((url) => url.split("?")[0]))];
       }
 
       /* ── Logging ──────────────────────────────────────────────────────────────── */
@@ -1883,8 +1894,9 @@
       }
 
       /* ── Single file download ─────────────────────────────────────────────────── */
-      // Returns: { saved: filename } on success, { skipped: filename } if dupe-skipped,
-      //          or null on fetch/write error.
+      // Returns: { saved: filename, renamed: bool } on success,
+      //          { skipped: filename } if dupe-skipped,
+      //          or { error: message } on fetch/write error.
       async function downloadOne(url, index, seenNames) {
         try {
           const cleanUrl = url.replace(/&amp;/g, "&");
@@ -1926,20 +1938,25 @@
             rawName = nameParts.join(".") + "." + actualExt;
           }
 
-          // 4. Resolve filename collisions
-          const filename =
-            dupMode === "download"
-              ? resolveFilename(rawName, seenNames)
-              : rawName;
+          // 4. Resolve filename collisions (synchronous — no await before
+          //    the name is claimed, so concurrent workers can't race)
+          let filename;
+          if (dupMode === "skip") {
+            if (seenNames.has(rawName)) return { skipped: rawName };
+            seenNames.add(rawName);
+            filename = rawName;
+          } else {
+            filename = resolveFilename(rawName, seenNames);
+          }
 
           if (directoryHandle) {
             await saveViaFSA(blob, filename, directoryHandle);
           } else {
             saveViaAnchor(blob, filename);
           }
-          return { saved: filename };
+          return { saved: filename, renamed: filename !== rawName };
         } catch (e) {
-          return null;
+          return { error: e?.message || String(e) };
         }
       }
 
@@ -1962,21 +1979,81 @@
         }
       }
 
-      /* ── Main extraction — concurrent worker pool ─────────────────────────────── */
-      async function startExtraction() {
-        const html = document.getElementById("htmlInput").value;
+      /* ── Asset detection (shared by preview and extraction) ───────────────────── */
+      function detectAssets(html) {
+        // "&" stops the match so HTML-escaped quotes (&quot;) aren't captured
         const pattern =
-          /https:\/\/[a-z0-9\-\.]+\.squarespace-cdn\.com\/content\/[^\s"'>]+/g;
-        const rawUrls = [...new Set(html.match(pattern) || [])];
+          /https:\/\/[a-z0-9\-\.]+\.squarespace-cdn\.com\/content\/[^\s"'>&]+/g;
+        const rawUrls = [...new Set(html.match(pattern) || [])].filter(
+          // Exclude the dashboard's account avatar — it's not a library asset
+          (u) => !u.includes("/namespaces/memberAccountAvatars/"),
+        );
         const dedupUrls = deduplicateUrls(rawUrls);
         const exts = getActiveExtensions();
         const urls = dedupUrls.filter((u) => urlMatchesFilter(u, exts));
+        return { rawUrls, dedupUrls, urls };
+      }
+
+      /* ── Live preview ─────────────────────────────────────────────────────────── */
+      let isRunning = false;
+
+      function updatePreview() {
+        const previewEl = document.getElementById("assetPreview");
+        const html = document.getElementById("htmlInput").value;
+
+        if (!html.trim()) {
+          previewEl.innerHTML = "";
+          if (!isRunning) startBtn.disabled = true;
+          return;
+        }
+
+        const { rawUrls, dedupUrls, urls } = detectAssets(html);
+        const n = urls.length;
+
+        // Breakdown by extension, e.g. "280 JPG · 30 PNG"
+        const byExt = {};
+        for (const u of urls) {
+          const ext = u.split("?")[0].split(".").pop().toUpperCase();
+          byExt[ext] = (byExt[ext] || 0) + 1;
+        }
+        const breakdown = Object.entries(byExt)
+          .sort((a, b) => b[1] - a[1])
+          .map(([ext, c]) => `${c} ${ext}`)
+          .join(" · ");
+
+        const dupes = rawUrls.length - dedupUrls.length;
+        const filteredOut = dedupUrls.length - n;
+        const extras = [
+          dupes > 0
+            ? `${dupes} resolution duplicate${dupes !== 1 ? "s" : ""} removed`
+            : "",
+          filteredOut > 0 ? `${filteredOut} excluded by filter` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+
+        previewEl.innerHTML = `
+          <div><i class="fas fa-images"></i> <strong>${n} asset${n !== 1 ? "s" : ""} detected</strong>${breakdown ? ` · ${breakdown}` : ""}</div>
+          ${extras ? `<div class="preview-hint">${extras}</div>` : ""}
+          <div class="preview-hint">Doesn't match what you see in Squarespace? Let the Asset Library finish loading, scroll to the very bottom, then copy &lt;body&gt; again.</div>`;
+
+        if (!isRunning) startBtn.disabled = n === 0;
+      }
+
+      document
+        .getElementById("htmlInput")
+        .addEventListener("input", updatePreview);
+
+      /* ── Main extraction — concurrent worker pool ─────────────────────────────── */
+      async function startExtraction() {
+        const html = document.getElementById("htmlInput").value;
+        const { rawUrls, dedupUrls, urls } = detectAssets(html);
 
         if (urls.length === 0) {
           log(
             rawUrls.length > 0
               ? "⚠ Assets found but none match the current filter. Try adjusting filters."
-              : "⚠ No Squarespace CDN URLs found. Make sure you copied the full <body> element.",
+              : "⚠ No library assets found. Make sure the Asset Library has finished loading, scroll to the very bottom, then copy the full <body> element again.",
             "log-warn",
           );
           return;
@@ -1994,6 +2071,7 @@
         const N = urls.length;
 
         // UI → running
+        isRunning = true;
         startBtn.disabled = true;
         cancelBtn.style.display = "flex";
         progCont.style.display = "block";
@@ -2030,13 +2108,16 @@
             const result = await downloadOne(url, i, seenNames);
             doneCount++;
 
-            if (result === null) {
+            if (result.error) {
               // Fetch/write error
               const name =
                 decodeURIComponent(url.split("/").pop().split("?")[0]) ||
                 `asset_${i + 1}`;
               failCount++;
-              log(`✗ [${doneCount}/${N}] Failed: ${name}`, "log-warn");
+              log(
+                `✗ [${doneCount}/${N}] Failed: ${name} (${result.error})`,
+                "log-warn",
+              );
             } else if (result.skipped) {
               skipCount++;
               log(
@@ -2045,12 +2126,9 @@
               );
               statDupes.innerHTML = `<i class="fas fa-ban"></i> ${skipCount} skipped`;
             } else {
-              const wasRenamed =
-                result.saved !==
-                decodeURIComponent(url.split("/").pop().split("?")[0]);
               successCount++;
               log(
-                `✓ [${doneCount}/${N}] ${result.saved}${wasRenamed ? " (renamed)" : ""}`,
+                `✓ [${doneCount}/${N}] ${result.saved}${result.renamed ? " (renamed)" : ""}`,
                 "log-success",
               );
             }
@@ -2071,7 +2149,8 @@
         await Promise.all(Array.from({ length: concurrency }, worker));
 
         // UI → done
-        startBtn.disabled = false;
+        isRunning = false;
+        updatePreview();
         cancelBtn.style.display = "none";
         consoleDot.classList.remove("active");
 
@@ -2103,6 +2182,7 @@
 
       /* ── Init ─────────────────────────────────────────────────────────────────── */
       loadPrefs();
+      updatePreview();
     </script>
 
     <!-- Lightbox Modal -->

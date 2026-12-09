@@ -914,6 +914,58 @@
       .ko-fi-img:hover {
         transform: scale(1.07);
       }
+
+      /* Post-batch donation card */
+      .donate-card {
+        display: none;
+        align-items: center;
+        gap: 14px;
+        margin-top: 14px;
+        padding: 14px 16px;
+        border: 1.5px solid var(--accent);
+        border-radius: 10px;
+        background: var(--bg2);
+        color: var(--text);
+        font-size: 0.88rem;
+        line-height: 1.45;
+      }
+      .donate-card.show {
+        display: flex;
+      }
+      .donate-card .donate-text {
+        flex: 1;
+      }
+      .donate-card strong {
+        color: var(--accent);
+      }
+      .donate-card .donate-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 8px 14px;
+        border-radius: 8px;
+        background: var(--accent);
+        color: #fff;
+        font-weight: 600;
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      .donate-card .donate-btn:hover {
+        background: var(--accent-h);
+      }
+      .donate-card .donate-close {
+        background: none;
+        border: none;
+        color: var(--muted);
+        font-size: 1.1rem;
+        cursor: pointer;
+        padding: 4px;
+      }
+      @media (max-width: 600px) {
+        .donate-card {
+          flex-wrap: wrap;
+        }
+      }
       .text-xs {
         font-size: 0.8rem;
         color: var(--muted);
@@ -1458,6 +1510,27 @@
           </button>
         </div>
 
+        <!-- Shown after a completed batch; see showDonateCard() -->
+        <div class="donate-card" id="donateCard" role="status">
+          <div class="donate-text" id="donateText"></div>
+          <a
+            class="donate-btn"
+            href="https://ko-fi.com/scheerapps"
+            target="_blank"
+            rel="noopener"
+          >
+            <i class="fas fa-mug-hot"></i> Buy me a coffee
+          </a>
+          <button
+            class="donate-close"
+            onclick="hideDonateCard()"
+            title="Dismiss"
+            aria-label="Dismiss"
+          >
+            <i class="fas fa-xmark"></i>
+          </button>
+        </div>
+
         <div class="console-header">
           <span class="console-label"
             ><span class="console-dot" id="consoleDot"></span> Console</span
@@ -1979,6 +2052,32 @@
         }
       }
 
+      /* ── Donation card ────────────────────────────────────────────────────────── */
+      // Rough time to download one asset by hand from the Squarespace library
+      // (open, right-click, save, rename). Tune this if it feels off.
+      const SECONDS_PER_MANUAL_DOWNLOAD = 15;
+      // Don't ask after tiny batches.
+      const DONATE_MIN_FILES = 10;
+
+      function formatSavedTime(fileCount) {
+        const mins = Math.round((fileCount * SECONDS_PER_MANUAL_DOWNLOAD) / 60);
+        if (mins < 60) return `about ${mins} minute${mins !== 1 ? "s" : ""}`;
+        const hours = Math.round((mins / 60) * 2) / 2; // nearest half hour
+        return `about ${hours} hour${hours !== 1 ? "s" : ""}`;
+      }
+
+      function showDonateCard(successCount) {
+        if (successCount < DONATE_MIN_FILES) return;
+        document.getElementById("donateText").innerHTML =
+          `<strong>${successCount} files saved</strong> — that's ${formatSavedTime(successCount)} of clicking you skipped. ` +
+          `This tool is free and ad-free; if it helped, a coffee keeps it that way.`;
+        document.getElementById("donateCard").classList.add("show");
+      }
+
+      function hideDonateCard() {
+        document.getElementById("donateCard").classList.remove("show");
+      }
+
       /* ── Asset detection (shared by preview and extraction) ───────────────────── */
       function detectAssets(html) {
         // "&" stops the match so HTML-escaped quotes (&quot;) aren't captured
@@ -2071,6 +2170,7 @@
         const N = urls.length;
 
         // UI → running
+        hideDonateCard();
         isRunning = true;
         startBtn.disabled = true;
         cancelBtn.style.display = "flex";
@@ -2173,6 +2273,7 @@
             ? '<i class="fas fa-circle-check"></i> Complete'
             : '<i class="fas fa-triangle-exclamation"></i> Finished with errors';
           notify(successCount, failCount);
+          showDonateCard(successCount);
           setTimeout(() => {
             startBtn.innerHTML =
               '<i class="fas fa-bolt"></i> Extract & Download Assets';
